@@ -1,0 +1,151 @@
+diff --git a/src/claudlet/core/state_engine.py b/src/claudlet/core/state_engine.py
+index c149176..e8c542c 100644
+--- a/src/claudlet/core/state_engine.py
++++ b/src/claudlet/core/state_engine.py
+@@ -68,7 +68,7 @@ PRIORITY = {
+     "asking": 7, "attention": 6, "error": 5,
+     "work_computer": 4, "work_search": 4, "work_web": 4,
+     "work_agent": 4, "work_skill": 4,
+-    "thinking": 3, "celebrate": 2, "idle": 1, "sleeping": 0,
++    "thinking": 3, "celebrate": 2, "work_background": 1.5, "idle": 1, "sleeping": 0,
+ }
+ 
+ DEBOUNCE = 0.8
+@@ -79,6 +79,8 @@ COMPANION_DEPART_GRACE = 3.0   # linger this long after the background_tasks
+                                # snapshot empties before departing -- so the
+                                # companion trails Claude Code's UI instead of
+                                # vanishing a beat before the bottom line clears
++BACKGROUND_TIMEOUT = 4 * 3600.0   # stop showing background work after this long
++                                  # without any event (its end may go unreported)
+ WORK_TIMEOUT = 120.0   # work_*/thinking with no events this long -> assume the
+                        # turn ended without a Stop (e.g. user interrupt) -> idle
+ 
+@@ -93,7 +95,7 @@ def tool_to_state(tool_name):
+ 
+ class _Session:
+     __slots__ = ("state", "since", "expiry", "last_event", "pending", "agents",
+-                 "agent_state", "agent_gone_since")
++                 "agent_state", "agent_gone_since", "bg_tasks")
+ 
+     def __init__(self, now):
+         self.state = "idle"
+@@ -104,6 +106,7 @@ class _Session:
+         self.agents = 0        # open subagent windows (PreToolUse Agent .. SubagentStop)
+         self.agent_state = None  # subagent's current activity, for the companion
+         self.agent_gone_since = None  # ts the snapshot emptied (depart-grace timer)
++        self.bg_tasks = 0      # background tasks running per the last snapshot
+ 
+     def set_state(self, state, now):
+         self.state = state
+@@ -118,6 +121,8 @@ class StateEngine:
+         self.sessions = {}
+         self.is_focused = is_focused or (lambda: True)
+         self._last_pm = None        # last-seen permission_mode (drives auto_active)
++        # set by the pet when the worn creature can draw `work_background`
++        self.show_background = False
+         # merge user overrides over the defaults (see petconfig.load_config)
+         self._tools = dict(TOOL_STATES)
+         self._tools.update(tool_states or {})
+@@ -156,8 +161,11 @@ class StateEngine:
+         if s is None:
+             s = self.sessions[sid] = _Session(now)
+         s.last_event = now
++        if ev.get("bg_tasks") is not None:
++            s.bg_tasks = ev["bg_tasks"]
+ 
+         if name == "SessionStart":
++            s.bg_tasks = 0
+             s.agents = 0                       # fresh session -> no open agents
+             s.agent_state = None
+             s.agent_gone_since = None
+@@ -309,9 +317,18 @@ class StateEngine:
+             self._age(s, now)
+         if not self.sessions:
+             return "sleeping"
+-        return max((s.state for s in self.sessions.values()),
++        return max((self._shown(s, now) for s in self.sessions.values()),
+                    key=lambda st: self._priority.get(st, 0))
+ 
++    def _shown(self, s, now):
++        """A resting session whose background tasks still run shows that work
++        instead of idling or falling asleep."""
++        if (self.show_background and s.bg_tasks > 0
++                and s.state in ("idle", "sleeping")
++                and now - s.last_event < BACKGROUND_TIMEOUT):
++            return "work_background"
++        return s.state
++
+     def agents_active(self):
+         """Total open subagent windows across all sessions (0 = none). Drives a
+         persistent 'agent working' companion beside the creature — independent of
+diff --git a/src/claudlet/pet.py b/src/claudlet/pet.py
+index ce48bac..7e369de 100644
+--- a/src/claudlet/pet.py
++++ b/src/claudlet/pet.py
+@@ -238,6 +238,7 @@ STATE_LABELS = {
+         "idle": "대기", "sleeping": "자는 중", "walk": "산책",
+         "thinking": "고민 중", "work_computer": "작업 중", "work_search": "탐색 중",
+         "work_web": "연락 중", "work_agent": "서브에이전트", "work_skill": "스킬 사용",
++        "work_background": "백그라운드 작업",
+         "attention": "입력 대기!", "asking": "답 기다림", "autopilot": "자동 진행",
+         "auto_computer": "자동·코딩", "auto_search": "자동·탐색", "auto_web": "자동·웹",
+         "auto_agent": "자동·에이전트", "auto_skill": "자동·스킬",
+@@ -247,6 +248,7 @@ STATE_LABELS = {
+         "idle": "idle", "sleeping": "sleeping", "walk": "strolling",
+         "thinking": "thinking", "work_computer": "working", "work_search": "searching",
+         "work_web": "web", "work_agent": "subagent", "work_skill": "skill",
++        "work_background": "background task",
+         "attention": "needs you!", "asking": "waiting", "autopilot": "autopilot",
+         "auto_computer": "auto·edit", "auto_search": "auto·search", "auto_web": "auto·web",
+         "auto_agent": "auto·subagent", "auto_skill": "auto·skill",
+@@ -2315,6 +2317,7 @@ class Pet(QWidget):
+         self.frame += 1
+         now = time.monotonic()
+         self._tick_say()                 # 말풍선은 펫을 따라다닌다
++        self.engine.show_background = "work_background" in self.avatar.states
+         self.claude_state = self.engine.display_state(now)
+         self._auto = self.engine.auto_active()   # keep the visor on across states
+         eff = self.claude_state
+diff --git a/tests/unit/test_state_engine.py b/tests/unit/test_state_engine.py
+index e9c081d..b1970d6 100644
+--- a/tests/unit/test_state_engine.py
++++ b/tests/unit/test_state_engine.py
+@@ -438,3 +438,38 @@ def test_parent_activity_during_grace_does_not_block_departure():
+     e.handle(_ev("PreToolUse", tool_name="Edit"), now=2.5)
+     e.display_state(now=10.0)
+     assert e.agents_active() == 0                             # departed on schedule
++
++
++# ---- background work shown by the main creature (opt-in per creature) ----
++
++def _bg_engine():
++    e = StateEngine(is_focused=lambda: True)
++    e.show_background = True
++    return e
++
++
++def test_background_shell_keeps_the_pet_working_instead_of_sleeping():
++    e = _bg_engine()
++    e.handle(_ev("Stop", bg_agents=0, bg_tasks=1), now=0.0)
++    assert e.display_state(1.0) == "work_background"
++    assert e.display_state(600.0) == "work_background"
++    e.handle(_ev("UserPromptSubmit"), now=601.0)
++    assert e.display_state(601.0) == "thinking"
++    e.handle(_ev("Stop", bg_agents=0, bg_tasks=0), now=602.0)
++    assert e.display_state(602.0) == "idle"
++
++
++def test_background_yields_to_attention_and_times_out():
++    e = _bg_engine()
++    e.handle(_ev("Stop", bg_agents=0, bg_tasks=1), now=0.0)
++    e.handle(_ev("Notification", notification_type="permission_prompt"), now=1.0)
++    assert e.display_state(1.0) == "attention"
++    e = _bg_engine()
++    e.handle(_ev("Stop", bg_agents=0, bg_tasks=1), now=0.0)
++    assert e.display_state(5 * 3600.0) == "sleeping"
++
++
++def test_background_is_off_unless_the_creature_can_draw_it():
++    e = StateEngine(is_focused=lambda: True)
++    e.handle(_ev("Stop", bg_agents=0, bg_tasks=1), now=0.0)
++    assert e.display_state(1.0) == "idle"

@@ -15,6 +15,7 @@ shots = [(s, 60, {}) for s in z.states] + [
     ("work_computer", 72, {}), ("work_computer", 90, {}),
     ("autopilot", 60, {"autonomous": True}), ("walk", 63, {"facing": -1}),
     ("walk", 69, {}), ("idle", 60, {"happy": True}), ("idle", 10, {"energy": 0.1}),
+    ("work_background", 90, {}), ("work_background", 110, {"facing": -1}),
     ("idle", 60, {"cap": "beret"}), ("work_computer", 60, {"facing": -1}),
 ]
 rows = -(-len(shots) // COLS)

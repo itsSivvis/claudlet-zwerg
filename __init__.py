@@ -9,6 +9,7 @@ Koordinaten wie beim eingebauten Wesen, nur mit HEAD zusätzlichen Zeilen oben
 für Mütze und Sprechblase.
 """
 import math
+import os
 
 from PyQt6.QtCore import QRect, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QPainterPath, QPen
@@ -31,7 +32,12 @@ GLOW = QColor(255, 224, 138, 90)
 WHITE, INK = QColor("#FFFFFF"), QColor("#2A2A30")
 
 # Mützenfarben (Stoff, Licht, Krempe). Begleiter bekommen je eine andere.
-HAT = ("#3F7D4E", "#63A873", "#2A5836")
+HATS = {
+    "gruen": ("#3F7D4E", "#63A873", "#2A5836"),
+    "blau": ("#3566B0", "#6C9BE0", "#223F78"),
+}
+# ZWERG_MUETZE=blau kennzeichnet Zwerge, deren Sitzung woanders läuft
+HAT = HATS.get(os.environ.get("ZWERG_MUETZE"), HATS["gruen"])
 CAP_HATS = {
     "cap": ("#E0B030", "#F6D36B", "#A87C14"),
     "hardhat": ("#C8452F", "#E77A63", "#8C2A1A"),
@@ -56,7 +62,7 @@ OWN_PROPS = ("laptop", "clones", "hat", "speech", "gear", "zzz", "note", "balls"
 class Zwerg:
     name = "zwerg"
     grid = (GRID_W, GRID_H)
-    states = C.STATES
+    states = C.STATES + ("work_background",)
     hats = C.HAT_KINDS
     palette = "#D97757"
     foot_row = FLOOR + HEAD
@@ -85,7 +91,10 @@ class Zwerg:
         skin, skin_hi, skin_lo, _bang = C.palette_colors(palette)
         hat, hat_hi, hat_lo = (QColor(c) for c in CAP_HATS.get(cap, HAT))
 
-        rig = C.state_rig(state, frame, energy, happy, autonomous, gaze)
+        # Hintergrundaufgabe: ruhig an der Esse stehen und den Blasebalg treten
+        smelting = state == "work_background"
+        rig = C.state_rig("idle" if smelting else state, frame,
+                          1.0 if smelting else energy, happy, autonomous, gaze)
         sx, sy = rig["sx"], rig["sy"]
         eyes = "happy" if happy else rig["eyes"]
         # nach oben begrenzt, damit die Mütze im Fenster bleibt; nach unten,
@@ -140,6 +149,8 @@ class Zwerg:
         beat = frame % 24                       # Hammertakt
         if forging:
             px(1.7, 8.6, 2.0, 2.2, skin_lo)
+        elif smelting:
+            px(1.7, 9.0, 2.0, 2.2, skin_lo)
         elif arm == "up":
             px(1.7, 5.8, 2.0, 2.6, skin_lo)
             px(17.3, 5.8, 2.0, 2.6, skin_lo)
@@ -163,6 +174,8 @@ class Zwerg:
 
         if forging:
             self._anvil(px, ground, beat, skin_lo)
+        elif smelting:
+            self._furnace(ground, frame, skin_lo)
         elif prop == "hat":                     # Skill: leuchtender Edelstein
             self._gem(px, frame)
         elif state == "celebrate":
@@ -296,6 +309,30 @@ class Zwerg:
             for dx, dr in ((-2.4, -0.9), (-1.2, -2.0), (3.2, -1.9), (4.2, -0.7)):
                 k = 0.6 + beat * 0.18
                 ground(16.9 + dx * k, 11.4 + dr * k, 0.7, 0.7, BRASS_HI)
+
+    def _furnace(self, ground, frame, hand):
+        """Kleine Esse: der Blasebalg pumpt, die Glut atmet mit, Rauch steigt."""
+        pump = 0.5 + C._sin(frame, 40, 0.5)     # 0 = zusammengedrückt
+        ground(15.6, 9.4, 5.8, 6.4, IRON)
+        ground(15.6, 9.4, 5.8, 0.6, IRON_HI)
+        ground(17.9, 7.4, 2.4, 2.0, IRON_LO)    # Schornstein
+        ground(17.5, 7.0, 3.2, 0.7, IRON)
+        ground(16.6, 11.4, 3.8, 3.6, QColor("#2A1A18"))
+        h = 1.4 + 1.5 * (1.0 - pump) + 0.3 * ((frame // 4) % 2)
+        ground(16.9, 15.0 - h, 3.2, h, QColor("#E0662E"))
+        ground(17.5, 15.0 - h * 0.7, 2.0, h * 0.7, QColor("#FF9A3C"))
+        ground(18.0, 15.0 - h * 0.4, 1.0, h * 0.4, BRASS_HI)
+        top = 12.6 - 1.4 * pump                 # Blasebalg
+        ground(11.6, top, 4.0, 0.6, WOOD)
+        ground(12.0, top + 0.6, 3.6, 14.4 - top, QColor("#6B3F2A"))
+        ground(11.6, 15.0, 4.0, 0.8, WOOD)
+        ground(12.6, top - 1.6, 1.9, 1.7, hand)
+        for k in range(3):                      # Rauchwölkchen
+            t = ((frame + k * 30) % 90) / 90.0
+            size = 0.9 + 1.0 * t
+            ground(18.6 + C._sin(frame, 60, 0.6, phase=k * 0.33),
+                   6.0 - 9.5 * t, size, size,
+                   QColor(225, 228, 235, int(190 * (1.0 - t))))
 
     def _gem(self, px, frame):
         b = C._sin(frame, 28, 0.4)

@@ -10,6 +10,8 @@ das Desktop-Maskottchen, das live auf Claude Code reagiert.
 - Braucht Claude eine Freigabe, fragt er „Darf ich?“
 - Arbeiten Subagenten mit, stehen zwei Mini-Zwerge neben ihm.
 - Läuft Claude unbeaufsichtigt, brennt seine Grubenlampe.
+- Läuft nach Claudes Antwort noch eine Hintergrundaufgabe, bedient er die Esse (braucht den Patch unten).
+- Mit `ZWERG_MUETZE=blau` in der Umgebung trägt er eine blaue Mütze, etwa für Sitzungen auf einem Server.
 
 ## Installation
 
@@ -22,6 +24,17 @@ ln -s ~/code/claudlet-zwerg ~/.config/claudlet/creatures/zwerg
 ```
 
 Danach in `claudlet-config ui` die Figur `zwerg` auswählen.
+
+## Hintergrundaufgaben anzeigen
+
+Claudlet 2.7.0 zeigt normale Hintergrundbefehle nicht an. `claudlet-hintergrund.patch`
+ergänzt dafür den Zustand `work_background`:
+
+```bash
+cd ~/code/claudlet
+git apply ~/code/claudlet-zwerg/claudlet-hintergrund.patch
+uv tool install --reinstall-package claudlet ~/code/claudlet
+```
 
 ## Vorschau rendern
 
