@@ -35,3 +35,7 @@ Claudlet installiert ist, zum Beispiel bei einer Installation mit `uv tool`:
 ## Hinweis
 
 Inoffizielles Fanprojekt, nicht mit Anthropic verbunden. Clawd und Claude gehören Anthropic.
+
+## Lizenz
+
+[MIT](LICENSE)
